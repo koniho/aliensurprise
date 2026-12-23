@@ -1,0 +1,264 @@
+@import '@fontsource-variable/fredoka/index.css';
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+body {
+  margin: 0;
+  background: #f8b470;
+  color: #213361;
+  font:
+    600 16px 'Fredoka Variable',
+    sans-serif;
+  touch-action: none;
+  overflow: hidden;
+}
+#room,
+canvas,
+main,
+#modal {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+main {
+  pointer-events: none;
+}
+button {
+  pointer-events: auto;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: #fff8dc;
+  box-shadow:
+    0 4px #633b43,
+    0 6px 8px #49232740;
+}
+button:active {
+  translate: 0 3px;
+  box-shadow: none;
+}
+[hidden] {
+  display: none !important;
+}
+#controls {
+  position: absolute;
+  top: max(3%, env(safe-area-inset-top));
+  right: 4%;
+  display: flex;
+  gap: 10px;
+  z-index: 2;
+}
+#controls button {
+  width: clamp(38px, min(11vw, 6vh), 54px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 21px;
+  padding: 8px;
+  border: 2px solid #683d44;
+}
+#controls svg {
+  width: 100%;
+}
+h1 {
+  position: absolute;
+  left: 50%;
+  top: 21.5%;
+  transform: translate(-50%, -50%) rotate(-4deg);
+  margin: 0;
+  text-align: center;
+  font-size: min(14vh, 23vw);
+  font-weight: 700;
+  line-height: 0.88;
+  letter-spacing: -0.035em;
+  color: #fff9d8;
+  filter: drop-shadow(0 0.06em 0 #12325b) drop-shadow(0 0.05em 0.02em #5b25284d);
+}
+h1 span {
+  display: block;
+  position: relative;
+  -webkit-text-stroke: 0.115em #173764;
+  paint-order: stroke fill;
+  text-shadow: 0 0.047em #ffae51;
+}
+h1 span:after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+h1 span + span {
+  font-size: 0.78em;
+  color: #ffeb41;
+  text-shadow: 0 0.065em #ff832f;
+}
+.primary {
+  background: linear-gradient(#e5ff65, #9be331);
+  border: 0.09em solid #1b4160;
+  border-radius: 3em;
+  box-shadow:
+    inset 0 0.1em #ffffad,
+    0 0.14em #419450,
+    0 0.23em #173958,
+    0 0.33em 0.25em #53141855;
+  font-size: min(5.4vh, 9vw);
+  font-weight: 700;
+  padding: 0.22em 1.35em 0.32em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+}
+#play,
+#hint {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#pretend {
+  position: absolute;
+  bottom: max(1.7%, env(safe-area-inset-bottom));
+  width: 100%;
+  text-align: center;
+  color: #4a2a36;
+  font-size: min(3.2vh, 4.4vw, 20px);
+  text-shadow: 0 1px 0 #fff6d9;
+}
+#play {
+  bottom: 8%;
+}
+i {
+  border: 0.34em solid transparent;
+  border-left: 0.53em solid;
+  border-right: 0;
+  margin-top: 0.1em;
+}
+#level,
+#energy,
+#hint {
+  border: 3px solid #233c63;
+  border-radius: 50px;
+  background: #fff9e7;
+  box-shadow: 0 3px #233c63;
+}
+#level {
+  position: absolute;
+  top: 3%;
+  left: 4%;
+  padding: 0.24em 0.8em;
+  font-size: clamp(14px, min(4.3vw, 2.8vh), 25px);
+}
+#energy {
+  position: absolute;
+  top: calc(3% + clamp(45px, 6vh, 64px));
+  left: 5%;
+  width: min(25vw, 160px);
+  height: clamp(21px, 3.2vh, 28px);
+  padding: 2px;
+}
+#fill {
+  height: 100%;
+  border-radius: 20px;
+  background: #86df39;
+  transform-origin: left;
+}
+.low #fill {
+  background: #ff7447;
+}
+.boost #fill {
+  background: #59ecff;
+}
+.sun {
+  width: clamp(24px, 4vh, 36px);
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+#hint {
+  top: 3%;
+  font-size: min(3vh, 4.5vw);
+  padding: 0.24em 0.68em;
+  color: #16294e;
+  background: #fff387;
+  white-space: nowrap;
+}
+#power {
+  position: absolute;
+  inset: 0 0 0 clamp(12px, 2vh, 18px);
+  display: grid;
+  place-items: center;
+  font-size: min(3.65vw, clamp(12px, 1.9vh, 16px));
+  font-weight: 700;
+  color: #173764;
+  text-shadow: 0 1px white;
+}
+#modal {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  background: #16204578;
+  z-index: 3;
+  text-align: center;
+}
+#modal div {
+  padding: 4vh 5vw;
+  background: #fff5cf;
+  border: 5px solid;
+  border-radius: 38px;
+  box-shadow: 0 8px #143356;
+}
+h2 {
+  font-size: min(5vh, 9vw);
+  margin: 0;
+}
+p {
+  font-size: min(3.3vh, 6vw);
+  margin: 0.4em 0 1em;
+}
+#resume {
+  margin: auto;
+}
+#home {
+  margin-top: 1.5em;
+  background: none;
+  box-shadow: none;
+  font-size: 18px;
+}
+.playing #game {
+  cursor: grab;
+}
+.playing #game:active {
+  cursor: grabbing;
+}
+
+/* Keep the catch area clear on short screens. */
+@media (min-aspect-ratio: 6/5) {
+  #hud {
+    position: absolute;
+    display: flex;
+    gap: 26px;
+    align-items: center;
+    top: max(3%, env(safe-area-inset-top));
+    left: 4%;
+  }
+  #level,
+  #energy {
+    position: relative;
+    top: auto;
+    left: auto;
+  }
+  #energy {
+    width: min(18vw, 160px);
+  }
+  #hint {
+    position: fixed;
+  }
+}
