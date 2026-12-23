@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <title>Alien Surprise!</title>
+    <script type="module" crossorigin src="./assets/index-D4eit_dF.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-MkgdFHTB.css">
+  </head>
+  <body>
+    <div id="room"></div>
+    <canvas
+      id="game"
+      aria-label="Catch flying items before they break and drag them to the alien’s mouth"
+    ></canvas>
+    <main>
+      <div id="controls">
+        <button id="sound" aria-label="Mute sound"></button
+        ><button hidden id="pause" aria-label="Pause">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <rect x="5" y="3" width="5" height="18" rx="2" />
+            <rect x="14" y="3" width="5" height="18" rx="2" />
+          </svg>
+        </button>
+      </div>
+      <section id="title">
+        <h1>
+          <span data-text="ALIEN">ALIEN</span
+          ><span data-text="SURPRISE!">SURPRISE!</span>
+        </h1>
+        <div id="pretend">Alien snacks are just pretend!</div>
+      </section>
+      <button class="primary" id="play"><i></i>Play</button>
+      <section id="hud" hidden>
+        <div id="level"></div>
+        <div id="energy" aria-label="Wakefulness">
+          <div id="fill"></div>
+          <span hidden id="power"></span>
+          <svg class="sun" viewBox="0 0 32 32">
+            <path
+              d="M16 1l4 6 7-2-2 7 6 4-6 4 2 7-7-2-4 6-4-6-7 2 2-7-6-4 6-4-2-7 7 2Z"
+              fill="#ffb623"
+              stroke="#233c63"
+              stroke-width="2"
+              stroke-linejoin="round"
+            />
+            <circle cx="16" cy="16" r="6" fill="#fff772" />
+          </svg>
+        </div>
+        <div id="hint" aria-live="polite" hidden></div>
+      </section>
+      <section id="modal" hidden>
+        <div>
+          <h2></h2>
+          <p></p>
+          <button class="primary" id="resume"></button
+          ><button id="home">Title screen</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
