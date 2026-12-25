@@ -29,8 +29,14 @@ export function line(width, color, behind = 0) {
       uniform float thickness;
       uniform float behind;
       void main(){
-        vec4 p = modelViewMatrix * vec4(position, 1.);
-        p.xyz += normalize(normalMatrix * normal) * thickness;
+        vec3 n = normal;
+        vec4 p = vec4(position, 1.);
+        #ifdef USE_INSTANCING
+          p = instanceMatrix * p;
+          n = mat3(instanceMatrix) * n;
+        #endif
+        p = modelViewMatrix * p;
+        p.xyz += normalize(normalMatrix * n) * thickness;
         p.z -= behind;
         gl_Position = projectionMatrix * p;
       }`,

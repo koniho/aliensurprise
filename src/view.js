@@ -1,14 +1,13 @@
 import * as T from 'three'
 import { item } from './models.js'
-import { extrusion, mesh, star } from './shapes.js'
+import { ball, extrusion, mesh, star } from './shapes.js'
 import { outline } from './cartoon.js'
 import { alien } from './alien.js'
 import { sizes } from './catalog.js'
 import { breakable } from './impact.js'
-import { room } from './room.js'
+import { room, scrollRoom } from './room.js'
 import { createHouse } from './house.js'
 import { SNAP_TIME, FLOOR } from './motion.js'
-import { START_X, CAMERA_Z, bayAt } from './route.js'
 
 const smooth = T.MathUtils.smoothstep
 
@@ -58,8 +57,10 @@ function sleepMarks(scene) {
   }
 }
 
-export function createView(canvas) {
-  const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true })
+export function createView(
+  canvas,
+  renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true }),
+) {
   renderer.autoClear = false
   const house = createHouse()
   const camera = new T.OrthographicCamera(-400, 400, 400, -400, 1, 2000)
@@ -85,16 +86,24 @@ export function createView(canvas) {
   scene.add(shadow)
   const snacks = {}
   const activeModels = new Set()
-  function snackModel(name, layer = scene) {
-    const model = (snacks[name] ??= breakable(item(name), sizes[name]))
+  const cached = (name) =>
+    (snacks[name] ??= breakable(item(name), sizes[name]))
+  const rubble = (name) => cached(name).rubble()
+  function snackModel(name) {
+    const model = cached(name)
     activeModels.add(model)
-    if (model.root.parent !== layer) layer.add(model.root)
+    if (!model.root.parent) scene.add(model.root)
     return model
   }
 
   const bursts = Array.from({ length: 8 }, (_, i) =>
     star(scene, i % 2 ? 0xffe320 : 0xffffff, 10, 250),
   )
+  // Green flecks go with a "blech", and a jagged flash marks every blow.
+  const flecks = Array.from({ length: 8 }, (_, i) =>
+    ball(scene, i % 2 ? 0x9be331 : 0x4fae3d, 0, 0, 300, 11),
+  )
+  const flash = [star(scene, 0xffffff, 74, 330), star(scene, 0xffc928, 104, 310)]
   let background,
     sleepiness = 0
   function resize(game) {
@@ -107,31 +116,52 @@ export function createView(canvas) {
     background = undefined
   }
 
+  // Cracking a model into pieces takes a few frames' worth of work. Do it
+  // one at a time behind the title so play never has to wait.
+  const pending = [
+    ...Object.keys(sizes).map((name) => () => cached(name)),
+    ...house.preparations,
+  ]
+
   function draw(game, dt = 0) {
     const { field, time, level, items, drag, reaction } = game
     const title = game.state === 'title'
+    if (title || game.state === 'cleared') pending.shift()?.()
     if (background !== level) {
       background = level
       if (level === 0) document.querySelector('#room').replaceChildren()
       else room(level)
     }
+    if (level) scrollRoom(game.travel)
     const scale = title ? Math.min(0.94, field.width / 486) : field.hero
-    const walking =
-      level === 0 && (game.state === 'playing' || game.state === 'cleared')
+    const walking = game.state === 'playing' || game.state === 'cleared'
     // A planted foot covers 64 local units per half step.
-    const stride = (Math.PI * (game.travel - START_X)) / (64 * scale)
+    const { stride, facing, blow, target } = game
     const age = reaction ? time - reaction.time : 0
     const sick = age >= 0 && !!reaction && !reaction.good
     const chew = age >= 0 && !!reaction?.good
     const bounce = chew ? Math.sin(age * 12) * Math.exp(-age * 5) : 0
+    // Wind up just before each blow and snap back right after it.
+    const before = target ? target.at - time : 1
+    const after = blow ? time - blow.time : 1
+    const strike =
+      game.state === 'playing'
+        ? Math.max(
+            1 - smooth(before, 0, 0.1),
+            (1 - smooth(after, 0.05, 0.19)) * (after < 0.3 ? 1 : 0),
+          )
+        : 0
+    const thump = Math.exp(-after * 16) * 0.09 * (walking ? 1 : 0)
     hero.root.scale.set(
-      scale * (1 + bounce * 0.1),
-      scale * (1 - bounce * 0.13),
+      facing * scale * (1 + bounce * 0.1 + thump),
+      scale * (1 - bounce * 0.13 - thump),
       scale,
     )
     hero.root.position.set(
       title ? 0 : field.heroX + (sick ? Math.sin(age * 40) * 8 : 0),
-      title ? 324 : FLOOR + (field.heroY - FLOOR) * (1 - bounce * 0.13),
+      title
+        ? 324
+        : FLOOR + field.hop + (field.heroY - FLOOR - field.hop) * (1 - bounce * 0.13 - thump),
       0,
     )
     shadow.position.set(
@@ -139,7 +169,11 @@ export function createView(canvas) {
       title ? 324 - 194 * scale : FLOOR,
       -190,
     )
-    shadow.scale.set(120 * scale, 21 * scale, 1)
+    // Lean into every punch.
+    hero.root.rotation.z = -0.15 * strike
+    hero.root.updateMatrixWorld()
+    const lifted = title ? 1 : 1 - Math.min(0.5, field.hop / 280)
+    shadow.scale.set(120 * scale * lifted, 21 * scale * lifted, 1)
     for (const model of activeModels) model.hide()
     let reach = null
     // Look at the player's hand only after pickup. No choice gets a hint.
@@ -153,8 +187,7 @@ export function createView(canvas) {
       if (snack.born > time || snack.size < 0.025) continue
       const { name, x, y, size } = snack
       const selected = snack === drag?.item
-      const inDoor = !selected && snack.flight.source && size < 1
-      const model = snackModel(name, inDoor ? house.scene : scene)
+      const model = snackModel(name)
       let r = size * field.radius
       if (selected) {
         const side = drag.side
@@ -163,26 +196,34 @@ export function createView(canvas) {
         const palm = model.grips[side]
         grip.set(x + r * palm.x, y + r * palm.y, 0)
         hero.root.worldToLocal(grip)
-        reach = { side, x: grip.x, y: grip.y, lift }
+        reach = { side: side * facing, x: grip.x, y: grip.y, lift }
       }
-      if (inDoor) {
-        // The door can occlude an object as it crosses the room in depth.
-        // The projected center stays the same as the touch target.
-        const entry = time - snack.born < snack.flight.duration / 2
-        const opening = entry ? snack.flight.source : snack.flight.exit
-        const z = bayAt(opening.index).z * (1 - size * size)
-        const perspective = 1 - z / CAMERA_Z
-        const position = {
-          ...snack,
-          x: game.travel + x * perspective,
-          y: 400 + (y - 400) * perspective,
-        }
-        model.show(position, r * perspective, z, false)
-      } else model.show(snack, r, selected ? 400 : 205, !selected)
+      model.show(snack, r, selected ? 400 : 205, !selected)
     }
     for (const hit of game.impacts) {
       snackModel(hit.name).impact(hit, field.radius * hit.size, time - hit.time)
     }
+    // Punch with alternate hands, leaving the one that holds an item alone.
+    let punch = null
+    const swat = before < 0.1 ? target : blow
+    if (strike > 0 && swat) {
+      const spot = game.screen(swat)
+      const free = reach ? -reach.side : swat.n % 2 ? 1 : -1
+      grip.set(spot.x, spot.y, 0)
+      hero.root.worldToLocal(grip)
+      punch = { side: free, x: grip.x, y: grip.y, lift: strike }
+    }
+    flash.forEach((mark, i) => {
+      mark.visible = game.state === 'playing' && after < 0.15
+      if (!mark.visible) return
+      const { x, y } = game.screen(blow)
+      mark.position.set(x, y, 330 - i * 20)
+      mark.rotation.z = blow.n * 1.3 + i * 0.3
+      mark.scale.setScalar(
+        field.hero *
+          (0.45 + 0.5 * smooth(after, 0, 0.06)) * (1 - smooth(after, 0.08, 0.15)),
+      )
+    })
     const sleepAge = game.sleptAt === null ? 0 : time - game.sleptAt
     // Ease eyelids and ears through a sudden miss or refill.
     const tired = 1 - game.energy
@@ -196,6 +237,7 @@ export function createView(canvas) {
       sleepAge,
       sleepiness,
       reach,
+      punch,
       chew,
       sick,
       sleep: game.state === 'asleep',
@@ -219,7 +261,11 @@ export function createView(canvas) {
           angle: from.angle * (1 - t),
           turn: from.turn * (1 - t),
         },
-        T.MathUtils.lerp(heldRadius(from, field), radius, t),
+        T.MathUtils.lerp(
+          from.flung ? field.radius : heldRadius(from, field),
+          radius,
+          t,
+        ),
         400,
         false,
       )
@@ -252,6 +298,17 @@ export function createView(canvas) {
       spark.rotation.z = a + t * 2
       spark.scale.setScalar(0.1 + Math.sin(Math.PI * t))
     })
+    flecks.forEach((fleck, i) => {
+      fleck.visible = sick && age < 0.5
+      if (!fleck.visible) return
+      const t = age / 0.5
+      fleck.position.set(
+        field.mouth.x + ((i * 53) % 190) * (i % 2 ? 1 : -1) * t * scale,
+        field.mouth.y + (90 + 24 * (i % 4)) * t * scale - 260 * t * t * scale,
+        300,
+      )
+      fleck.scale.setScalar(15 * scale * (1 - t * t))
+    })
     // Keep the models cached, but skip updating the transforms of every
     // unused object and all its fragments as the collection fills up.
     for (const model of activeModels) {
@@ -260,11 +317,9 @@ export function createView(canvas) {
       activeModels.delete(model)
     }
     renderer.clear()
-    if (level === 0) {
-      house.step(game)
-      renderer.render(house.scene, house.camera)
-      renderer.clearDepth()
-    }
+    house.step(game, rubble)
+    renderer.render(house.scene, house.camera)
+    renderer.clearDepth()
     renderer.render(scene, camera)
   }
   return { renderer, resize, draw }

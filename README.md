@@ -12,26 +12,32 @@ Push the source to `main`, then run `npm run deploy` from the project directory.
 
 ## Play
 
-1. The alien walks right through the island home automatically. Catch a tumbling object with one finger or the mouse as it comes out of a window, appliance or piece of furniture.
-2. Drag the object to the alien’s mouth. If you let go just above or beside the lips, it glides in. Let go farther away and you can still catch it before it lands.
-3. Every alien snack counts. Human food and ordinary drinks get a “blech” and a toss. Uncaught objects break on the floor or disappear into another opening.
-4. Collect nine bites at home. The beach resort and spaceship follow with three bites each.
+1. The alien tears through the island home by itself, at least one container a second. It rips open the fridge, cupboards, wardrobes, washer and windows, and smashes every crate, jar, vase and suitcase on the way. Grab an item as it bursts out.
+2. Flick it at the alien’s mouth. The item keeps the speed and direction of your finger when you let go. You can also drag it all the way to the mouth, or let go gently beside the lips and it glides in.
+3. Anything that enters the mouth gets a reaction, whether you aimed it or it fell in. Every alien snack is a bite. Human food and ordinary drinks get a “blech” and come flying back out.
+4. Collect nine bites at home. The beach resort and spaceship follow with three bites each, and each is faster than the last. After each stage, the alien sprints back through the wreckage.
 
-Aim to catch about **every other alien snack**. The wakefulness meter starts draining as soon as you press Play. A bite restores energy. Missing a snack costs extra energy when it breaks or disappears through an opening. You can safely ignore human food and drinks.
+Everything stays broken. Doors hang open or end up on the floor, and the litter and every missed item stay where they land until the stage starts again.
 
-The second bite in each setting protects the alien from both kinds of energy loss. The blue meter counts down eight seconds at home or two seconds at the resort and on the ship. If the alien falls asleep, start again from home.
+The home is paced for children of about five. Items float for almost three seconds, no more than four are in the air at once, flicks have a wider mouth to hit, and missed snacks cost nothing. The wakefulness meter lasts a minute there.
+
+From the resort on, aim to catch about **every third alien snack**. The meter drains faster, and missing a snack costs extra energy when it breaks. A bite always restores energy. You can safely ignore human food and drinks.
+
+The second bite in each setting protects the alien from both kinds of energy loss. The blue meter counts down five seconds at home or two seconds at the resort and on the ship. If the alien falls asleep, start again from home.
 
 Watch the ears and eyelids droop. The alien lifts its paws less with each step, yawns and finally settles down to sleep.
 
 ![Four poses of the alien from wide awake to fast asleep](docs/sleep-stages.png)
 
-The menu is make-believe. The home has 20 alien snacks, including a flip-flop, ukulele, toy car, alarm clock, rubber duck, cap, headphones, camera, sock, key, book, sunglasses, toothbrush, flashlight and toy rocket. The game draws five alien snacks and four human foods or drinks per round of nine throws.
+The menu is make-believe. The home has 20 alien snacks, including a flip-flop, ukulele, toy car, alarm clock, rubber duck, cap, headphones, camera, sock, key, book, sunglasses, toothbrush, flashlight and toy rocket. The game draws eight alien snacks and four human foods or drinks per round of twelve throws at home.
 
 [View the 15 new items in the island home](docs/stage-one-items.png)
 
 ## The 3D home
 
-The alien, props and scenery use Three.js meshes with stepped lighting and ink outlines. The alien shifts weight from paw to paw and curls its fingers around the object you drag. A perspective camera travels past the furniture. The game projects the animated openings into the playfield so touch and mouse input track the same positions when the screen rotates. The later two levels retain their original backgrounds and edge throws.
+The alien, props and scenery use Three.js meshes with stepped lighting and ink outlines. The alien leaps from one container to the next, punches with whichever hand is free and curls its fingers around the object you drag. Its mouth moves with it. A perspective camera travels past the furniture, and the game projects each container into the playfield so items appear exactly where the blow lands.
+
+`src/route.js` lists the containers in each stage. `src/props.js` models the loose ones and sets what spills out of every container. `src/mess.js` draws the litter with instanced meshes, up to 240 of each kind before the oldest is replaced. The route is a loop, so a second lap runs back through the same wreckage. The resort and the ship keep their painted backdrops behind a 3D foreground.
 
 ## Audio and type
 
@@ -48,6 +54,6 @@ When an item hits the floor, its material determines the sound. Each material al
 | Metal | Spoon, key, hanger, alarm clock, toy car, flashlight and oil can | [First drop](public/audio/metal1.mp3) and [second drop](public/audio/metal2.mp3) |
 | Plastic | Headphones, camera, sunglasses, toothbrush, toy rocket, duck, phone case, cable ends, cleaner bottle and both drink cups | [First drop](public/audio/plastic1.mp3) and [second drop](public/audio/plastic2.mp3) |
 
-Edit `impactMaterial` in `src/catalog.js` to change the assignments. Catching an object or letting it fly out through another opening produces no impact.
+Edit `impactMaterial` in `src/catalog.js` to change the assignments. Catching an object produces no impact.
 
-The monster chomps layer trimmed, pitch-shifted CC0 samples from [Anthousai](https://freesound.org/people/Anthousai/sounds/398756/) and [wadaltmon](https://freesound.org/people/wadaltmon/sounds/275015/) with synthesized voices. Web Audio generates pickups, other impacts and rewards. Fredoka is bundled locally through Fontsource under the SIL Open Font License.
+The monster chomps layer trimmed, pitch-shifted CC0 samples from [Anthousai](https://freesound.org/people/Anthousai/sounds/398756/) and [wadaltmon](https://freesound.org/people/wadaltmon/sounds/275015/) with synthesized voices. Web Audio generates pickups, smashes, other impacts and rewards. Fredoka is bundled locally through Fontsource under the SIL Open Font License.

@@ -1,29 +1,47 @@
 import {
   BREAK_TIME,
   FLOOR,
+  GRAVITY,
   SNAP_TIME,
+  burst,
   crossesMouth,
+  flickVelocity,
   fly,
-  fitHomeThrow,
-  homeThrow,
-  launch,
   layout,
   nearMouth,
   nearest,
+  place,
 } from './motion.js'
 
-import { START_X, WALK_SPEED } from './route.js'
+import { START_X, project, routes, stop } from './route.js'
 import { householdSizes } from './catalog.js'
 
+// After the last bite, sprint back through the wreckage.
+export const CHEW_TIME = 0.52
+export const CLEAR_TIME = 3
+const TOUR = 2600
+const MESS_LIMIT = 260
+const { min, max, sin, PI } = Math
+const smooth = (t) => {
+  t = min(1, max(0, t))
+  return t * t * (3 - 2 * t)
+}
 export const GOAL = 3
 // Each setting has a base time to empty the meter. A miss and a bite
 // change the meter by fractions of its capacity. The boost is in seconds.
+// Each setting also limits how many items fly at once on narrow and wide
+// screens, spaces them by `gap` seconds, and widens the mouth
+// for flicks.
+// Home is for the youngest players: misses are free and the meter is slow.
 export const stages = [
   {
     title: 'Island home',
     label: 'Home',
     goal: 9,
-    hunger: { seconds: 22, miss: 0.1, bite: 0.15, boost: 8 },
+    hunger: { seconds: 60, miss: 0, bite: 0.35, boost: 5 },
+    crowd: [4, 4],
+    gap: 0.25,
+    catch: 1.5,
     snacks: [
       'phone',
       'spoon',
@@ -37,14 +55,20 @@ export const stages = [
   {
     title: 'Beach resort',
     label: 'Resort',
-    hunger: { seconds: 12, miss: 0.18, bite: 0.2, boost: 2 },
+    hunger: { seconds: 18, miss: 0.05, bite: 0.25, boost: 2 },
+    crowd: [4, 6],
+    gap: 0.25,
+    catch: 1.3,
     snacks: ['steamer', 'plate', 'pillow', 'cable', 'soap'],
     humans: ['chicken', 'banana', 'water', 'broccoli'],
   },
   {
     title: 'Spaceship',
     label: 'Ship',
-    hunger: { seconds: 10, miss: 0.18, bite: 0.2, boost: 2 },
+    hunger: { seconds: 12, miss: 0.07, bite: 0.2, boost: 2 },
+    crowd: [4, 6],
+    gap: 0.4,
+    catch: 1.1,
     snacks: ['bulb', 'hanger', 'steamer', 'oil', 'cleaner'],
     humans: ['milk', 'broccoli', 'chicken', 'water'],
   },
@@ -59,17 +83,32 @@ export class Game {
   }
 
   reset() {
+    this.state = 'title'
+    this.level = 0
+    this.begin()
+  }
+
+  begin() {
     this.field = layout(this.field.width)
     this.travel = START_X
-    this.openings = []
-    this.state = 'title'
-    this.level = this.count = this.bonus = 0
-    this.sleptAt = null
+    this.stride = 0
+    this.facing = 1
+    this.count = this.bonus = 0
+    this.sleptAt = this.clearedAt = null
     this.energy = 1
     this.drag = this.reaction = null
     this.items = []
     this.impacts = []
     this.breaks = 0
+    this.thrown = 0
+    this.lastThrow = -Infinity
+    this.bag = []
+    this.pantry = []
+    // Everything that breaks stays broken until the stage starts again.
+    this.mess = []
+    this.damage = {}
+    this.blow = this.target = null
+    this.tourFrom = START_X
   }
 
   get hunger() {
@@ -80,31 +119,97 @@ export class Game {
     return stages[this.level].goal ?? GOAL
   }
 
+  get smashed() {
+    return Object.keys(this.damage).length
+  }
+
   startLevel(level = 0) {
-    if (!level) this.reset()
     this.state = 'playing'
     this.level = level
-    this.field = layout(this.field.width, level)
-    this.travel = START_X
-    this.openings = []
-    this.thrown = 0
-    this.lastBay = null
-    this.pantry = []
-    this.count = this.bonus = 0
-    this.sleptAt = null
-    this.energy = 1
-    this.drag = this.reaction = null
-    this.items = []
-    this.impacts = []
-    this.bag = []
+    this.begin()
     this.side = this.random() < 0.5 ? -1 : 1
-    this.nextThrow = this.time
-    this.toss()
+    this.leap = { time: this.time, x: this.travel, hop: 0 }
+    let n = 0
+    while (!this.aim(n)) n++
+  }
+
+  // Pick the moment the container scrolls into arm's reach. Uneven offsets
+  // group the blows into quick one-two punches between longer leaps.
+  aim(n, late = false) {
+    const { width, hero } = this.field
+    const { speed } = routes[this.level]
+    const target = stop(this.level, n)
+    const { zoom } = project(target.container, 0, 0)
+    const reach =
+      min(90, width * 0.14) +
+      (n % 2 ? -1 : 1) * min(30, width * 0.08) +
+      min(70, width * 0.08) * sin(n * 0.7)
+    const wait = (target.worldX - reach / zoom - this.travel) / speed
+    if (wait < 0.2 && !late) return false
+    target.at = this.time + max(0.12, wait)
+    const camera = this.travel + speed * (target.at - this.time)
+    const point = project(target.container, target.worldX, camera)
+    const limit = max(0, width / 2 - 125 * hero)
+    target.x = camera + max(-limit, min(limit, point.x - 105 * hero))
+    target.hop = max(0, min(110, (point.y - 330) * 0.75))
+    this.target = target
+    return true
+  }
+
+  screen({ container, worldX }) {
+    return project(container, worldX, this.travel)
+  }
+
+  // Hang for a beat at the last target, then pounce on the next one.
+  rampage(dt) {
+    const { speed } = routes[this.level]
+    const before = this.travel + this.field.heroX
+    this.travel += speed * dt
+    const { leap, target } = this
+    const span = target.at - leap.time
+    // Slower stages wait longer between blows. The leap itself stays quick.
+    const hold = max(min(0.07, span * 0.25), span - 0.45)
+    const u = smooth((this.time - leap.time - hold) / (span - hold))
+    const x = leap.x + (target.x - leap.x) * u
+    const hop =
+      leap.hop + (target.hop - leap.hop) * u + 34 * sin(PI * u) * min(1, span * 2)
+    // The room keeps scrolling while the alien waits. Walk along with it
+    // instead of drifting out of view.
+    const limit = max(0, this.field.width / 2 - 125 * this.field.hero)
+    const heroX = max(-limit, min(limit, x - this.travel))
+    place(this.field, heroX, hop)
+    this.run(heroX + this.travel - before, dt)
+  }
+
+  run(distance, dt) {
+    const steps = (PI * Math.abs(distance)) / (64 * this.field.hero)
+    this.stride += min(steps, 42 * dt)
+  }
+
+  smash(onSmash) {
+    const { target } = this
+    const { container, n } = target
+    const hits = (this.damage[container.id]?.hits ?? 0) + 1
+    this.damage[container.id] = { hits, time: this.time, worldX: target.worldX }
+    this.blow = { ...target, time: this.time, hits }
+    this.leap = { time: this.time, x: target.x, hop: target.hop }
+    // Keep a readable number of things in the air. Big furniture holds more.
+    const { crowd, gap } = stages[this.level]
+    const limit = crowd[this.field.width < 600 ? 0 : 1]
+    const loose = () =>
+      this.items.filter((i) => !i.rejected && i !== this.drag?.item).length
+    const from = this.screen(target)
+    if (this.time - this.lastThrow > gap && loose() < limit) {
+      this.toss(from)
+      if (!container.prop && loose() < limit - 1) this.toss(from)
+    }
+    onSmash?.(container, hits)
+    this.aim(n + 1, true)
   }
 
   // Draw without replacement so misses get fresh objects, and no object
   // has two simultaneous poses while being held, chewed or broken.
-  toss() {
+  toss(from) {
     const stage = stages[this.level]
     const menu = [...stage.snacks, ...stage.humans]
     const busy = (name) =>
@@ -113,11 +218,13 @@ export class Game {
       this.reaction?.name === name
     if (!this.bag.length) {
       if (this.level === 0) {
-        // Keep the original five-to-four mix. Rotate through the full
-        // household collection before restocking the island home.
-        if (!this.pantry.length) this.pantry = [...stage.snacks]
+        // Two alien snacks to each human food keeps the bites coming at the
+        // calmer pace. Rotate through the full household collection
+        // before restocking the island home.
         this.bag = [...stage.humans]
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 8; i++) {
+          if (!this.pantry.length)
+            this.pantry = stage.snacks.filter((n) => !this.bag.includes(n))
           const index = Math.floor(this.random() * this.pantry.length)
           this.bag.push(...this.pantry.splice(index, 1))
         }
@@ -128,58 +235,41 @@ export class Game {
       // The last item in a bag may still be in the player's hand.
       choices.push(...menu.filter((name) => !busy(name)))
     }
-    if (!choices.length) {
-      this.nextThrow = this.time + 0.1
-      return
-    }
+    if (!choices.length) return
     const name = choices[Math.floor(this.random() * choices.length)]
     this.bag = this.bag.filter((n) => n !== name)
     this.thrown++
-    const flight =
-      this.level === 0
-        ? homeThrow(
-            this.field,
-            this.travel,
-            this.side,
-            this.thrown % 4 === 0,
-            this.lastBay,
-            this.random,
-          )
-        : launch(this.field, this.level, this.side, this.random)
-    if (flight.source) {
-      this.lastBay = flight.source.index
-      flight.source.time = this.time
-      this.openings.push(flight.source)
-    }
+    const flight = burst(this.field, from, this.side, this.level, this.random)
     const item = { name, size: 1, born: this.time, flight }
     fly(item, flight, 0, this.field.radius)
     this.items.push(item)
     this.lastThrow = this.time
     this.side = -this.side
-    this.nextThrow =
-      this.time + (1.01 - 0.13 * this.level) * (0.91 + this.random() * 0.18)
   }
 
   resize(width) {
     if (this.drag) this.cancelDrag(this.drag.id)
     const ratio = width / this.field.width
-    this.field = layout(width, this.level)
+    const { heroX, hop } = this.field
+    this.field = place(layout(width), heroX * ratio, hop)
     for (const item of this.items) {
-      if (item.flight.source) {
-        const age = this.time - item.born
-        fitHomeThrow(item.flight, this.field, this.travel - age * WALK_SPEED)
-        fly(item, item.flight, age, this.field.radius)
-        continue
-      }
       item.flight.x *= ratio
       item.flight.vx *= ratio
-      item.flight.ax *= ratio
       item.x *= ratio
     }
-    for (const hit of this.impacts) hit.x *= ratio
+    if (this.state === 'playing') {
+      this.leap = { time: this.time, x: this.travel + heroX * ratio, hop }
+      this.aim(this.target.n, true)
+    }
   }
 
-  grab(point, id) {
+  atMouth({ x, y }) {
+    const { mouth } = this.field
+    return Math.hypot(x - mouth.x, y - mouth.y) < mouth.radius
+  }
+
+  // Input times are in seconds and only need to be consistent within a drag.
+  grab(point, id, time = this.time) {
     if (this.drag || this.state !== 'playing') return false
     const item = nearest(this.items, point, this.field)
     if (!item) return false
@@ -189,6 +279,9 @@ export class Game {
       point,
       start: point,
       moved: false,
+      // Something caught right at the lips can still be pulled away.
+      armed: !this.atMouth(point),
+      samples: [{ ...point, time }],
       time: this.time,
       side: item.x < this.field.heroX ? -1 : 1,
       offsetX: item.x - point.x,
@@ -201,13 +294,16 @@ export class Game {
     return true
   }
 
-  move(point, id) {
+  move(point, id, time = this.time) {
     const drag = this.drag
     if (!drag || drag.id !== id) return
     drag.moved ||=
       Math.hypot(point.x - drag.start.x, point.y - drag.start.y) > 7
-    if (drag.moved && crossesMouth(drag.point, point, this.field))
+    if (drag.moved && drag.armed && crossesMouth(drag.point, point, this.field))
       return this.feed(drag.item)
+    drag.armed ||= !this.atMouth(point)
+    drag.samples.push({ ...point, time })
+    if (drag.samples.length > 24) drag.samples.shift()
     drag.point = point
     this.hold()
   }
@@ -232,42 +328,47 @@ export class Game {
     item.pitch = pitch * (1 - lift)
   }
 
-  release(id, point) {
+  release(id, point, time = this.time) {
     const drag = this.drag
     if (!drag || drag.id !== id) return
-    // The last pointer event can be the only one to reach the mouth.
-    if (point) {
-      const result = this.move(point, id)
+    // The last pointer event can be the only one to reach the mouth. An up
+    // event in the same place adds no movement, so it is not a sample.
+    if (point && (point.x !== drag.point.x || point.y !== drag.point.y)) {
+      const result = this.move(point, id, time)
       if (result) return result
     }
-    if (drag.moved && nearMouth(drag, this.field))
+    const { vx, vy, speed } = flickVelocity(drag.samples, time)
+    // A gentle release at the lips glides in. A flick always flies.
+    if (drag.moved && speed < 320 && nearMouth(drag, this.field))
       return this.feed(drag.item, true)
-    this.cancelDrag(id)
+    this.cancelDrag(id, vx, vy)
   }
 
-  cancelDrag(id) {
+  cancelDrag(id, vx = 0, vy = 0) {
     if (!this.drag || this.drag.id !== id) return
     const { item, side } = this.drag
     this.drag = null
     item.born = this.time
     item.size = 1
+    item.flung = Math.hypot(vx, vy) > 0
     item.flight = {
       x: item.x,
       y: item.y,
-      vx: 0,
-      ax: 0,
-      vy: 0,
-      g: 1450,
+      vx,
+      vy,
+      g: GRAVITY,
       angle: item.angle,
       turn: item.turn,
       pitch: item.pitch,
-      omega: side * 1.8,
+      // Faster throws spin harder, rolling in the direction of travel.
+      omega: vx ? -Math.sign(vx) * (1.8 + Math.abs(vx) / 170) : side * 1.8,
       wobble: 0,
     }
   }
 
   feed(item, assisted = false) {
-    this.drag = null
+    // Something else can fall in while an item is still in the hand.
+    if (this.drag?.item === item) this.drag = null
     const good = stages[this.level].snacks.includes(item.name)
     // Reserve the bite now, then play the reaction when the item arrives.
     this.reaction = {
@@ -281,12 +382,10 @@ export class Game {
       this.count++
       this.energy = Math.min(1, this.energy + this.hunger.bite)
       if (this.count === 2) this.bonus = this.hunger.boost
-      if (this.count === this.goal) this.state = 'cleared'
-      else
-        this.nextThrow = Math.min(
-          this.nextThrow,
-          Math.max(this.lastThrow + 0.69, this.time + 0.16),
-        )
+      if (this.count === this.goal) {
+        this.state = 'cleared'
+        this.clearedAt = this.time
+      }
     } else {
       item.rejected = true
       item.size = 0.73
@@ -294,9 +393,8 @@ export class Game {
       item.flight = {
         x: this.field.mouth.x,
         y: this.field.mouth.y,
-        vx: Math.min(480, this.field.width * 0.66),
-        ax: 0,
-        vy: 200,
+        vx: (this.side || 1) * Math.min(480, this.field.width * 0.66),
+        vy: 420,
         g: 1760,
         angle: 0,
         omega: 8,
@@ -307,63 +405,71 @@ export class Game {
     return good ? 'chew' : 'reject'
   }
 
-  update(dt, onImpact) {
+  update(dt, onImpact, onSmash) {
     this.time += dt
+    const mouth = { ...this.field.mouth }
+    if (this.state === 'playing') {
+      this.rampage(dt)
+      while (this.time >= this.target.at) this.smash(onSmash)
+    } else if (this.state === 'cleared') this.tour(dt)
+    // Broken things belong to the floor, which scrolls under the camera.
+    for (const hit of this.impacts) hit.x = hit.worldX - this.travel
     if (this.impacts.length)
       this.impacts = this.impacts.filter(
         (hit) => this.time - hit.time < BREAK_TIME,
       )
     if (this.state !== 'playing' && this.state !== 'cleared') return
-    if (this.level === 0) {
-      this.travel += WALK_SPEED * dt
-      this.openings = this.openings.filter((o) => this.time - o.time < 0.9)
-    }
     // Charge a missed snack only when it actually becomes uncatchable.
     // Human foods, drops that get caught again and protected misses are free.
     let missed = 0
     const protectedUntil = this.time - dt + this.bonus
-    for (let i = this.items.length - 1; i >= 0; i--) {
-      const item = this.items[i]
+    for (const item of [...this.items]) {
       if (item === this.drag?.item) {
         this.hold()
+        // The alien can also lunge mouth first into an item in the hand.
+        if (this.drag.moved && this.drag.armed && this.swallows(item, item, mouth))
+          this.feed(item, true)
         continue
       }
       const age = this.time - item.born
       if (age < 0) continue // waiting for the spit-out animation
+      const from = { x: item.x, y: item.y }
       const duration = fly(item, item.flight, age, this.field.radius)
-      const exit = item.flight.exit
-      if (exit && !exit.opened && duration - age <= 0.44) {
-        exit.time = item.born + duration - 0.44
-        this.openings.push(exit)
-        exit.opened = true
+      // Give the player a chance at things that have only just popped out.
+      const fresh = item.flight.pop && age < 0.35
+      if (!fresh && this.swallows(item, from, mouth)) {
+        this.feed(item, true)
+        continue
       }
       if (age >= duration) {
         // Remove from picking immediately. The impact animation is visual only.
-        this.items.splice(i, 1)
+        this.items = this.items.filter((other) => other !== item)
         if (
           (!this.bonus || item.born + duration > protectedUntil) &&
           stages[this.level].snacks.includes(item.name)
         )
           missed++
-        if (exit) continue
         this.breaks++
         // Report each landing even when several objects hit in the same frame.
         onImpact?.(item.name)
+        const time = item.born + duration
+        const worldX = item.x + this.travel
         if (age - duration < BREAK_TIME)
-          this.impacts.push({ ...item, time: item.born + duration })
+          this.impacts.push({ ...item, time, worldX })
+        this.mess.push({ name: item.name, time, x: worldX, size: item.size })
+        if (this.mess.length > MESS_LIMIT) this.mess.shift()
       }
     }
-    if (this.reaction && this.time - this.reaction.time > 0.52) {
+    if (this.reaction && this.time - this.reaction.time > CHEW_TIME)
       this.reaction = null
-      if (this.state === 'cleared') {
-        if (this.level === stages.length - 1) this.state = 'won'
-        else this.startLevel(this.level + 1)
-        return
-      }
+    if (this.state === 'cleared') {
+      if (this.time - this.clearedAt <= CLEAR_TIME) return
+      if (this.level === stages.length - 1) this.state = 'won'
+      else this.startLevel(this.level + 1)
+      return
     }
-    if (this.state !== 'playing') return
     // A steady drain plus the actual misses makes the level depend on
-    // catching roughly half of the snacks, even with uneven spawn spacing.
+    // feeding a steady share of the snacks, even with uneven spawn spacing.
     const drain = Math.max(0, dt - this.bonus) / this.hunger.seconds
     this.bonus = Math.max(0, this.bonus - dt)
     this.energy = Math.max(0, this.energy - drain - missed * this.hunger.miss)
@@ -372,16 +478,40 @@ export class Game {
       this.state = 'asleep'
       this.sleptAt = this.time
       this.items = []
+      place(this.field, this.field.heroX, 0)
+    }
+  }
+
+  // Compare positions relative to the mouth, since both are moving. A thrown
+  // item only has to touch the lips. One that nobody aimed has to go right in.
+  swallows(item, from, mouth) {
+    if (this.state !== 'playing' || item.rejected) return false
+    const now = this.field.mouth
+    const start = { x: from.x + now.x - mouth.x, y: from.y + now.y - mouth.y }
+    const aimed = item.flung || item === this.drag?.item
+    return crossesMouth(
+      start,
+      item,
+      this.field,
+      now.radius *
+        (item.flung ? stages[this.level].catch : aimed ? 0.8 : 0.4),
+    )
+  }
+
+  tour(dt) {
+    const before = this.travel + this.field.heroX
+    const age = this.time - this.clearedAt - CHEW_TIME
+    if (age < 0) {
+      this.tourFrom = this.travel
+      place(this.field, this.field.heroX, this.field.hop * Math.exp(-14 * dt))
       return
     }
-    if (this.time >= this.nextThrow) {
-      // Leave the opening clear for an object disappearing into the house.
-      const returning = this.items.some((item) => {
-        if (!item.flight.exit || item === this.drag?.item) return false
-        const left = item.born + item.flight.duration - this.time
-        return left > 0.08 && left < 0.72
-      })
-      if (!returning) this.toss()
-    }
+    this.facing = -1
+    const distance = min(TOUR, max(700, this.tourFrom - START_X))
+    this.travel =
+      this.tourFrom - distance * smooth(age / (CLEAR_TIME - CHEW_TIME))
+    const settle = Math.exp(-6 * dt)
+    place(this.field, this.field.heroX * settle, 16 * Math.abs(sin(age * 11)))
+    this.run(this.travel + this.field.heroX - before, dt)
   }
 }

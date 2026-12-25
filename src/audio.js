@@ -172,3 +172,40 @@ export function impact(name) {
   tone(730, 335, 0.014, 0.081, 0.09, 'triangle')
   tone(1180, 745, 0.045, 0.09, 0.06)
 }
+
+// A thud, a burst of splintering noise and a few falling fragments. The
+// pitch and brightness follow what the container is made of.
+const brittle = ['vase', 'jar', 'window', 'tv', 'cupboard', 'sink', 'lanai']
+const hollow = ['trash', 'locker', 'canister', 'washer', 'fridge', 'microwave']
+let noise
+export function crash({ kind, prop }) {
+  if (!ctx) return
+  if (!noise) {
+    noise = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate)
+    const data = noise.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+  }
+  const glass = brittle.includes(kind)
+  const metal = hollow.includes(kind)
+  const vary = 0.85 + Math.random() * 0.3
+  const t = ctx.currentTime
+  const source = ctx.createBufferSource(),
+    filter = ctx.createBiquadFilter(),
+    gain = ctx.createGain()
+  source.buffer = noise
+  source.playbackRate.value = vary
+  filter.type = glass ? 'highpass' : 'bandpass'
+  filter.frequency.value = (glass ? 2600 : metal ? 1500 : 720) * vary
+  filter.Q.value = metal ? 4 : 0.7
+  const length = prop ? 0.2 : 0.32
+  gain.gain.setValueAtTime(glass ? 0.3 : 0.5, t)
+  gain.gain.exponentialRampToValueAtTime(0.001, t + length)
+  source.connect(filter).connect(gain).connect(master)
+  source.start(t)
+  source.stop(t + length)
+  tone(170 * vary, 48, 0, 0.16, prop ? 0.3 : 0.45, 'triangle')
+  for (let i = 0; i < 3; i++) {
+    const hz = (glass ? 2300 : metal ? 880 : 410) * (1 + Math.random() * 0.7)
+    tone(hz, hz * 0.8, 0.05 + i * 0.055, 0.08, 0.05, metal ? 'square' : 'sine')
+  }
+}

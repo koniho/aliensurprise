@@ -198,7 +198,7 @@ function eye(head, side) {
   const shut = joint(socket, 0, -4, 28)
   plain(tube(shut, ink, 5, [-27, -2, 0], [-10, 9, 5], [11, 9, 5], [27, -2, 0]))
   const brow = ball(socket, 0x22255b, side * 7, 49, 33, 18, 5, 5)
-  return ({ time, look, chew, age, sick, sleep, blink, droop }) => {
+  return ({ time, look, chew, age, sick, sleep, blink, droop, walking }) => {
     const happy = chew && age < 0.23
     const closed = sick || happy || sleep || blink > 0.91
     shut.visible = !!closed
@@ -210,7 +210,7 @@ function eye(head, side) {
     lid.rotation.x = lerp(-1.14 + 1.52 * droop, 0.59, blink)
     brow.position.z = -4 + 38 * smoothstep(droop, 0, 0.81)
     brow.position.y = 50 - 25 * droop + 2 * Math.sin(time * 3 + side)
-    brow.rotation.z = side * (sick ? 0.64 : -0.12 - 0.32 * droop)
+    brow.rotation.z = side * (sick ? 0.64 : (walking ? 0.3 * (1 - droop) : -0.12) - 0.32 * droop)
   }
 }
 
@@ -285,12 +285,12 @@ function smile(head) {
   const tongue = ball(frown, rose, 0, -15, 6, 23, 21, 9)
   const rest = joint(head, 0, -42, 117)
   plain(tube(rest, ink, 4.5, [-23, 3, -4], [0, -4, 0], [23, 3, -4]))
-  return ({ time, sick, sleep, chew, age, lift, arriving, droop }) => {
+  return ({ time, sick, sleep, chew, age, lift, arriving, droop, punch }) => {
     mouth.visible = !sick && !sleep
     frown.visible = !!sick
     rest.visible = !!sleep
     tongue.scale.y = 24 + Math.sin(time * 26) * 6
-    const wide = arriving ? 1 : chew ? 0 : lift
+    const wide = arriving ? 1 : chew ? 0 : Math.max(lift, punch?.lift ?? 0)
     const yawn = 0.5 + 0.5 * Math.sin(time * 3)
     mouth.scale.x = lerp(1 - 0.39 * droop, 1.19, wide)
     mouth.scale.y = chew
@@ -607,17 +607,21 @@ function arm(root, side) {
   function move(
     chest,
     run,
-    { time, reach, lift, title, droop, pace, sick, age, settle },
+    { time, reach, punch, lift, title, droop, pace, sick, age, settle },
   ) {
     shoulder.set(side * 57, -83, 14).applyMatrix4(chest.matrix)
     const wave = title && side === 1
     const active = reach?.side === side
+    const hit = !active && punch?.side === side ? punch : null
     const throwAway =
       sick && side === 1 ? Math.sin(Math.PI * smoothstep(age, 0, 0.42)) : 0
     const swing = run / 32
     const phase = Math.sin(3 * time + side)
-    const amount = active ? lift : 0
-    if (active) target.set(reach.x, reach.y, 550 / root.scale.z)
+    const amount = active ? lift : hit ? hit.lift : 0
+    if (active || hit) {
+      const { x, y } = hit ?? reach
+      target.set(x, y, 550 / root.scale.z)
+    }
     const x = wave
       ? 139 + phase * 11
       : side * (106 - 9 * droop - 11 * pace) - swing * 26 + throwAway * 42

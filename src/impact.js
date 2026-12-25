@@ -81,6 +81,100 @@ export function split(model) {
   return { pieces, vertices: position.array }
 }
 
+// Work out once where every piece comes to rest, then merge the settled pile
+// into a single mesh. Pieces lie on their flattest side around the impact.
+export function shatter(model, { spread, size, depth }) {
+  const { pieces, vertices } = split(model)
+  const v = new T.Vector3()
+  const positions = [],
+    normals = [],
+    colors = [],
+    indices = []
+  const rests = pieces.map(({ pivot, center }, i) => {
+    const { geometry } = pivot.children[0]
+    const { position, normal, color } = geometry.attributes
+    const used = [...new Set(geometry.index.array)]
+    const points = used.map((k) =>
+      new T.Vector3().fromBufferAttribute(position, k).sub(center),
+    )
+    const yaw = i * 2.13 + 0.4
+    let turn,
+      low,
+      height = Infinity
+    for (const x of [0, 0.5, 1, 1.57])
+      for (const z of [0, 0.8, 1.57, 2.4]) {
+        const q = new T.Quaternion().setFromEuler(new T.Euler(x, yaw, z, 'YXZ'))
+        let min = Infinity,
+          max = -Infinity
+        for (const p of points) {
+          const { y } = v.copy(p).applyQuaternion(q)
+          min = Math.min(min, y)
+          max = Math.max(max, y)
+        }
+        if (max - min >= height) continue
+        height = max - min
+        low = min
+        turn = q
+      }
+    const side = i % 2 ? 1 : -1
+    const place = new T.Vector3(
+      side * spread * (0.16 + 0.34 * ((i * 0.37) % 1)) + center.x * 0.4,
+      -low * size,
+      depth * (((i * 0.61) % 1) - 0.5),
+    )
+    const offset = positions.length / 3
+    const slot = new Map(used.map((k, j) => [k, offset + j]))
+    used.forEach((k, j) => {
+      v.copy(points[j]).multiplyScalar(size).applyQuaternion(turn).add(place)
+      positions.push(v.x, v.y, v.z)
+      v.fromBufferAttribute(normal, k).applyQuaternion(turn)
+      normals.push(v.x, v.y, v.z)
+      colors.push(color.getX(k), color.getY(k), color.getZ(k))
+    })
+    for (const k of geometry.index.array) indices.push(slot.get(k))
+    return { place, turn }
+  })
+  const pile = new T.BufferGeometry()
+  pile.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  pile.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
+  pile.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  pile.setIndex(indices)
+
+  function rubble() {
+    return outline(new T.Group().add(new T.Mesh(pile, material)))
+  }
+  const start = new T.Vector3(),
+    spin = new T.Quaternion(),
+    level = new T.Quaternion(),
+    axis = new T.Vector3(0, 0, 1)
+  function instance() {
+    const root = new T.Group()
+    const parts = pieces.map(({ pivot }) => pivot.clone())
+    const rest = rubble()
+    root.add(...parts, rest)
+    // The floor is at y = 0, and the center of the model starts at `lift`.
+    function pose(u, lift, rotation = level) {
+      rest.visible = u >= 1
+      parts.forEach((part, i) => {
+        part.visible = u < 1
+        if (!part.visible) return
+        const { place, turn } = rests[i]
+        start.copy(pieces[i].center).applyQuaternion(rotation)
+        start.y += lift
+        part.position.lerpVectors(start, place, u)
+        part.position.y += (2 + (i % 3)) * 0.32 * spread * u * (1 - u)
+        part.quaternion.slerpQuaternions(rotation, turn, u)
+        const side = place.x < 0 ? 1 : -1
+        spin.setFromAxisAngle(axis, side * 2 * Math.PI * u)
+        part.quaternion.premultiply(spin)
+        part.scale.setScalar(1 + (size - 1) * u)
+      })
+    }
+    return { root, parts, pose }
+  }
+  return { instance, rubble, vertices }
+}
+
 const ground = new T.CircleGeometry(1, 32)
 const shade = new T.MeshBasicMaterial({
   color: 0x482343,
@@ -96,7 +190,9 @@ export function breakable(model, radius) {
   const body = new T.Group()
   const shadow = new T.Mesh(ground, shade)
   const shards = new T.Group()
-  const { pieces, vertices } = split(model)
+  const broken = shatter(model, { spread: 150, size: 0.72, depth: 36 })
+  const { vertices } = broken
+  const pieces = broken.instance()
 
   // Cache a contact on the lower part of the real model for each hand.
   // This also finds handles that tilt away from the center of the item.
@@ -117,10 +213,10 @@ export function breakable(model, radius) {
   const grips = { [-1]: contact(-1), 1: contact(1) }
   const clouds = Array.from({ length: 5 }, () => new T.Mesh(dust, puff))
   body.add(model)
-  for (const part of pieces) shards.add(part.pivot)
-  shards.add(...clouds)
+  shards.add(pieces.root, ...clouds)
   root.add(shadow, body, shards)
   const rotation = new T.Euler()
+  const attitude = new T.Quaternion()
   const matrix = new T.Matrix4()
 
   // Line the actual low point up with the floor even for a rolling hanger
@@ -161,7 +257,6 @@ export function breakable(model, radius) {
     const t = Math.max(0, elapsed - press)
     const scale = r / radius
     const direction = Math.sign(hit.flight.omega)
-    const gravity = 1520
     const squash = T.MathUtils.smoothstep(elapsed, 0, press)
     const tip = hit.name === 'hanger' ? 0.51 : soft ? 0.11 : 0.26
     rotation.set(hit.pitch, hit.turn, hit.angle + direction * squash * tip)
@@ -180,26 +275,13 @@ export function breakable(model, radius) {
     }
     root.scale.y = 1
     root.position.y = 0
-    const fade = 1 - T.MathUtils.smoothstep(elapsed, 0.32, BREAK_TIME)
-    pieces.forEach(({ pivot, center }, i) => {
-      const speed = 114 + ((i * 43) % 144)
-      const size =
-        scale * fade * (1 - 0.61 * T.MathUtils.smoothstep(t, 0, 0.14))
-      pivot.position.copy(center).applyEuler(rotation).multiplyScalar(scale)
-      const start = (bottom + pivot.position.y) * sy
-      const side = pivot.position.x < 0 ? -1 : 1
-      const outward = side * (102 + i * 16) + pivot.position.x * 1.7
-      pivot.position.x += hit.x + outward * t
-      pivot.position.y =
-        FLOOR + Math.max(11 * fade, start + t * (speed - (gravity * t) / 2))
-      pivot.position.z += 260
-      pivot.rotation.set(
-        rotation.x + t * 6,
-        rotation.y + side * t * 4,
-        rotation.z + side * t * (5 + i),
-      )
-      pivot.scale.setScalar(size)
-    })
+    pieces.root.position.set(hit.x, FLOOR, 260)
+    pieces.root.scale.setScalar(scale)
+    pieces.pose(
+      Math.min(0.999, t / (BREAK_TIME - press)),
+      (bottom * sy) / scale,
+      attitude.setFromEuler(rotation),
+    )
     clouds.forEach((cloud, i) => {
       cloud.position.set(
         hit.x + (i - 2) * (9 + 95 * t),
@@ -219,5 +301,5 @@ export function breakable(model, radius) {
     root.scale.y = 1
     root.position.y = 0
   }
-  return { root, show, impact, hide, grips }
+  return { root, show, impact, hide, grips, rubble: broken.rubble }
 }

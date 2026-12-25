@@ -21,8 +21,11 @@ import {
   dark,
 } from './scenery.js'
 import { add } from './shapes.js'
-import { FLOOR } from './motion.js'
-import { CAMERA_Z, BAY, bayAt, rooms } from './route.js'
+import { BREAK_TIME, FLOOR } from './motion.js'
+import { sizes } from './catalog.js'
+import { CAMERA_Z, BAY, rooms, routes } from './route.js'
+import { createMess } from './mess.js'
+import { prop } from './props.js'
 
 const WALL = -570
 const smooth = T.MathUtils.smoothstep
@@ -148,9 +151,14 @@ function walls(p, i) {
   }
 }
 
-function floor(p) {
-  const timber = [0xe28b4e, 0xed9f59, 0xf4aa63, 0xe89254]
-  block(p, 0x995441, 0, FLOOR - 21, -110, BAY + 2, 35, 1000)
+const flooring = [
+  { timber: [0xe28b4e, 0xed9f59, 0xf4aa63, 0xe89254], gap: 0x995441, knot: 0xd08049 },
+  { timber: [0xeec98d, 0xf6d9a0, 0xf9e2b0, 0xf0cf96], gap: 0xb98650, knot: 0xdcb377 },
+  { timber: [0x6d86c4, 0x7b95d2, 0x87a2dd, 0x738dca], gap: 0x34457c, knot: 0x5bfaff },
+]
+function floor(p, level) {
+  const { timber, gap, knot } = flooring[level]
+  block(p, gap, 0, FLOOR - 21, -110, BAY + 2, 35, 1000)
   for (let j = 0; j < 10; j++) {
     const z = -521 + j * 100
     const joint = (((j + 1) * 139) % 285) + 30
@@ -174,7 +182,7 @@ function floor(p) {
       10,
       97,
     )
-    if (j % 2 === 0) oval(p, 0xd08049, -104, FLOOR + 0.15, z, 40, 0.3, 4)
+    if (j % 2 === 0) oval(p, knot, -104, FLOOR + 0.15, z, 40, 0.3, 4)
   }
 }
 
@@ -567,6 +575,62 @@ function movingParts(parent, slot) {
   }
 }
 
+// Tall landmarks rush past in front of the painted backdrops.
+function outside(p, level, i) {
+  if (level === 1) {
+    if (i % 2) palm(p, -160, 50, -470, 0.98)
+    else {
+      rod(p, wood, 9, [170, 50, -430], [170, 300, -430], [170, 520, -430])
+      drum(p, i ? butter : coral, 170, 520, -430, 18, 92, 165)
+      drum(p, cream, 170, 462, -430, 157, 16, 166)
+    }
+    return
+  }
+  block(p, 0x53689e, -180, 420, -540, 62, 900, 70, 12)
+  block(p, 0x8fa6d8, -180, 420, -500, 26, 900, 20, 6)
+  for (let j = 0; j < 4; j++)
+    disk(p, j % 2 ? 0x34ffdd : 0xf597fc, -180, 190 + j * 130, -484, 13, 12)
+  block(p, 0x53689e, 0, 106, -556, BAY + 1, 118, 40)
+  block(p, 0x5bfaff, 0, 164, -536, BAY + 1, 9, 12)
+}
+
+// Doors fly open past their stops, then hang there. Every other set is torn
+// off its hinges at once, and the rest go on the second lap.
+function wreckage(parent, slot, index) {
+  const moving = group(parent, 0, 0, 0)
+  const swing = movingParts(moving, slot)
+  const parts = moving.children
+  const loose = !isWindow(slot.kind) && slot.kind !== 'tv'
+  const from = new T.Quaternion(),
+    flat = new T.Quaternion(),
+    angles = new T.Euler()
+  const homes = parts.map((part) => part.position.clone())
+  return (hits, age) => {
+    parts.forEach((part, i) => {
+      part.position.copy(homes[i])
+      part.rotation.set(0, 0, 0)
+    })
+    if (!hits) return swing(0)
+    const wobble = 0.16 * Math.sin(age * 34) * Math.exp(-age * 7)
+    swing((hits > 1 ? 1 : smooth(age, 0, 0.09)) + wobble)
+    if (!loose || (hits === 1 && index % 2 === 0)) return
+    const fall = hits > 2 || (hits === 2 && index % 2) ? 1 : (age - 0.07) / 0.42
+    if (fall <= 0) return
+    const u = Math.min(1, fall)
+    parts.forEach((part, i) => {
+      const side = i ? 1 : -1
+      from.copy(part.quaternion)
+      flat.setFromEuler(angles.set(-Math.PI / 2, 0.04 * side, side * 0.33))
+      part.quaternion.slerpQuaternions(from, flat, u)
+      part.position.set(
+        homes[i].x + side * 34 * u,
+        T.MathUtils.lerp(homes[i].y, FLOOR + 20 + i * 12, u * u),
+        homes[i].z + 150 * u,
+      )
+    })
+  }
+}
+
 export function createHouse() {
   const scene = new T.Scene()
   const fov = T.MathUtils.radToDeg(2 * Math.atan(400 / CAMERA_Z))
@@ -578,18 +642,68 @@ export function createHouse() {
   const island = batch(coast, false)
   view.add(batch(horizon, false), island)
   let pairs = 0
-  const boards = batch(floor, false)
-  const bays = []
-  const period = BAY * rooms.length
-  function addBay(i) {
-    const type = i % rooms.length
-    const root = group(scene, i * BAY, 0, 0)
-    root.add(
-      batch((p) => walls(p, type), false),
-      boards.clone(),
-      batch((p) => interior(p, type)),
-    )
-    bays.push({ root, swing: movingParts(root, bayAt(i)) })
+  const stages = []
+  let shown,
+    size = 0
+  const mess = createMess()
+  scene.add(mess.root)
+  // One lot of rubble per broken item, sharing geometry between repeats.
+  const heap = group(scene, 0, 0, 0)
+  const piles = new Map()
+
+  function stage(level) {
+    return (stages[level] ??= {
+      root: group(scene, 0, 0, 0),
+      boards: batch((p) => floor(p, level), false),
+      bays: [],
+    })
+  }
+  function addBay(level) {
+    const { root: parent, boards, bays } = stage(level)
+    const i = bays.length
+    const { bays: kinds, containers } = routes[level]
+    const type = i % kinds.length
+    const root = group(parent, i * BAY, 0, 0)
+    root.add(boards.clone())
+    const { kind } = kinds[type]
+    const furniture = group(root, 0, 0, 0)
+    let swing
+    if (level === 0) {
+      root.add(batch((p) => walls(p, type), false))
+      furniture.add(batch((p) => interior(p, type)))
+      swing = wreckage(furniture, rooms[type], type)
+    } else root.add(batch((p) => outside(p, level, type)))
+    const props = []
+    let main
+    for (const c of containers) {
+      if (c.bay !== type) continue
+      if (!c.prop) {
+        main = c.id
+        continue
+      }
+      const model = prop(c.kind)
+      add(root, model.root, c.dx, FLOOR, c.z)
+      props.push({ id: c.id, model })
+    }
+    bays.push({
+      root,
+      furniture,
+      swing,
+      main,
+      props,
+      // Freestanding furniture stays crooked after it has been hit.
+      lean: kind && !isWindow(kind) ? (type % 2 ? 0.035 : -0.035) : 0,
+    })
+  }
+  const preparations = [1, 2].map((level) => () => {
+    furnish(level)
+    stage(level).root.visible = shown === level
+  })
+  function furnish(level) {
+    const { bays } = stage(level)
+    const { length } = routes[level].bays
+    const repeats = Math.ceil((size * 1.53 + 3 * BAY) / (BAY * length))
+    while (bays.length < length * repeats) addBay(level)
   }
   function resize(width) {
     camera.aspect = width / 800
@@ -601,34 +715,95 @@ export function createHouse() {
       for (const side of [-1, 1])
         add(view, island.clone(), side * pairs * ISLAND_SPAN, 0, 0)
     }
-    const repeats = Math.ceil((width * 1.53 + 3 * BAY) / period)
-    while (bays.length < rooms.length * repeats) addBay(bays.length)
+    size = width
+    furnish(0)
   }
 
-  function step(game) {
-    const { time, travel, openings, field } = game
+  const nearestCopy = (x, center, span) =>
+    x + Math.round((center - x) / span) * span
+
+  // Item debris outlives its break animation and stays on the floor.
+  function litter(game, center, rubble) {
+    const { period } = routes[game.level]
+    const current = new Set(game.mess)
+    for (const [hit, pile] of piles) {
+      if (current.has(hit)) continue
+      heap.remove(pile)
+      piles.delete(hit)
+    }
+    for (const hit of game.mess) {
+      if (game.time - hit.time < BREAK_TIME) continue
+      let pile = piles.get(hit)
+      if (!pile) {
+        pile = rubble(hit.name)
+        pile.scale.setScalar(
+          (hit.size * game.field.radius) / sizes[hit.name],
+        )
+        piles.set(hit, pile)
+        heap.add(pile)
+      }
+      pile.position.set(nearestCopy(hit.x, center, period), FLOOR, 0)
+      pile.visible = Math.abs(pile.position.x - center) < size / 2 + 200
+    }
+  }
+
+  function spill(blow, time) {
+    const { container, worldX } = blow
+    mess.burst(
+      container.kind,
+      { x: worldX, y: container.y, z: container.z + 40 },
+      time,
+      container.prop ? 12 : 22,
+    )
+  }
+
+  let damage, lastBlow
+  function step(game, rubble) {
+    const { time, travel, field, level } = game
     const center = game.state === 'title' ? 0 : travel
-    camera.position.set(center, 400, CAMERA_Z)
+    if (shown !== level) {
+      furnish(level)
+      stages.forEach((s, i) => (s.root.visible = i === level))
+      view.visible = level === 0
+      shown = level
+    }
+    if (damage !== game.damage) {
+      damage = game.damage
+      mess.clear()
+    }
+    if (game.blow && game.blow !== lastBlow) spill(game.blow, game.blow.time)
+    lastBlow = game.blow
+    // Each blow rattles the camera for a moment.
+    const age = game.blow ? time - game.blow.time : 1
+    const shake = 7 * Math.exp(-age * 13)
+    camera.position.set(
+      center + shake * Math.sin(age * 70),
+      400 + shake * Math.cos(age * 83),
+      CAMERA_Z,
+    )
     view.position.x = Math.round(center / ISLAND_SPAN) * ISLAND_SPAN
+    mess.step(time, center, routes[level].period)
+    if (rubble) litter(game, center, rubble)
+    const { bays } = stage(level)
     const span = bays.length * BAY
     for (let i = 0; i < bays.length; i++) {
-      const { root, swing } = bays[i]
-      const column = i + Math.round((center - i * BAY) / span) * bays.length
-      const x = column * BAY
+      const { root, furniture, swing, main, props, lean } = bays[i]
+      const x = nearestCopy(i * BAY, center, span)
       root.visible = Math.abs(x - center) < field.width * 0.78 + BAY
       if (!root.visible) continue
       root.position.x = x
-      let amount = 0
-      for (const o of openings) {
-        if (o.index !== column) continue
-        const t = time - o.time
-        amount = Math.max(
-          amount,
-          smooth(t, 0, 0.19) * (1 - smooth(t, 0.46, 0.82)),
-        )
+      for (const { id, model } of props) {
+        const hit = damage[id]
+        model.show(!hit ? -1 : hit.hits > 1 ? 1 : time - hit.time)
       }
-      swing(amount)
+      if (!swing) continue
+      const hit = damage[main]
+      const since = hit ? time - hit.time : 0
+      const jolt = hit ? Math.exp(-since * 9) * Math.sin(since * 45) : 0
+      const settled = !hit ? 0 : hit.hits > 1 ? 1 : smooth(since, 0, 0.12)
+      furniture.rotation.z = lean * (settled + 0.8 * jolt)
+      swing(hit?.hits ?? 0, since)
     }
   }
-  return { scene, camera, step, resize }
+  return { scene, camera, step, resize, mess, preparations }
 }

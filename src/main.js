@@ -42,6 +42,9 @@ function hud() {
   if (reacted) {
     const reward = count === 2 ? '+' + game.hunger.boost + 's!' : 'Yum!'
     setText('hint', game.reaction.good ? reward : 'Blech!')
+  } else if (state === 'cleared') {
+    setVisible('hint', true)
+    setText('hint', 'What a mess! ' + game.smashed + ' things smashed')
   }
 }
 function modal(title, body, action) {
@@ -97,16 +100,23 @@ function point(e) {
     y: 800 - (e.clientY * 800) / innerHeight,
   }
 }
+const seconds = (e) => e.timeStamp / 1000
 canvas.onpointerdown = (e) => {
-  if (paused || e.button !== 0 || !game.grab(point(e), e.pointerId)) return
+  if (paused || e.button !== 0 || !game.grab(point(e), e.pointerId, seconds(e))) return
   canvas.setPointerCapture(e.pointerId)
   audio.pickup()
 }
 canvas.onpointermove = (e) => {
-  if (!paused && game.drag) game.move(point(e), e.pointerId)
+  if (paused || !game.drag) return
+  // Browsers merge fast movement into one event per frame. The merged
+  // samples give the flick its speed.
+  const moves = e.getCoalescedEvents?.() ?? []
+  for (const m of moves.length ? moves : [e])
+    game.move(point(m), e.pointerId, seconds(m))
 }
 canvas.onpointerup = (e) => {
-  if (!paused && game.drag) game.release(e.pointerId, point(e))
+  if (!paused && game.drag) 
+    game.release(e.pointerId, point(e), seconds(e))
 }
 canvas.onpointercancel = canvas.onlostpointercapture = (e) =>
   game.cancelDrag(e.pointerId)
@@ -119,7 +129,7 @@ view.renderer.setAnimationLoop((now) => {
   if (paused) return
   const sleeping = game.state === 'asleep'
   const level = game.level
-  game.update(dt, audio.impact)
+  game.update(dt, audio.impact, audio.crash)
   const { reaction } = game
   if (reaction && game.time >= reaction.time && reaction !== playedReaction) {
     playedReaction = reaction
